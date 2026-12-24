@@ -540,9 +540,6 @@ const spriteData = [
 			walking: false,
 			startPos: { x, y },
 			lastUpdate: now(),
-			name: String(id),
-			color: "#fff",
-			color2: null,
 			timeout: null
 		};
 	}
@@ -611,12 +608,6 @@ const spriteData = [
 		});
 	}
 
-	function fetchUserInfo(id) {
-		const client = getClient();
-		if (!client || !client.connected || !client.connected()) return;
-		client.send({ m: "user", id });
-	}
-
 	function removePlayer(id) {
 		const p = players.get(id);
 		if (!p || !p.remote) return;
@@ -646,7 +637,6 @@ const spriteData = [
 			p.x = p.tx = x;
 			p.y = p.ty = y;
 			players.set(uid, p);
-			fetchUserInfo(uid);
 		} else {
 			p.tx = x;
 			p.ty = y;
@@ -658,42 +648,8 @@ const spriteData = [
 		p.timeout = setTimeout(() => removePlayer(uid), REMOVE_DELAY);
 	}
 
-	function onUser(msg) {
-		if (!msg) return;
-		const p = players.get(String(msg.id));
-		if (!p || !p.remote) return;
-		p.color = msg.color || "#fff";
-		p.color2 = msg.color2 || null;
-		p.name = msg.nickname || msg.username || p.id;
-	}
-
 	function onClose() {
 		clearRemotes();
-	}
-
-	function drawName(player, cx, top) {
-		const text = player.name || player.id;
-		ctx.font = '14px "TerminusTTF", monospace';
-		const width = Math.ceil(ctx.measureText(text).width) + 4;
-		const height = 17;
-		const x = Math.round(cx - width / 2);
-		const y = Math.round(top - height - 2);
-		if (player.color2 && !(typeof localStorage !== "undefined" && localStorage.disableGradient)) {
-			const grad = ctx.createLinearGradient(x, y, x + width, y);
-			grad.addColorStop(0, player.color || "#fff");
-			grad.addColorStop(1, player.color2);
-			ctx.fillStyle = grad;
-		} else {
-			ctx.fillStyle = player.color || "#fff";
-		}
-		ctx.fillRect(x, y, width, height);
-		ctx.shadowColor = "#000";
-		ctx.shadowOffsetX = 1;
-		ctx.shadowOffsetY = 1;
-		ctx.fillStyle = "#fff";
-		ctx.fillText(text, x + 2, y + 13);
-		ctx.shadowOffsetX = 0;
-		ctx.shadowOffsetY = 0;
 	}
 
 	function drawPlayer(player, time) {
@@ -706,7 +662,6 @@ const spriteData = [
 		const x = Math.floor(player.x - w / 2);
 		const y = Math.floor(player.y - h);
 		ctx.drawImage(frame, x, y);
-		drawName(player, player.x, y);
 	}
 
 	function animate() {
@@ -760,13 +715,9 @@ const spriteData = [
 		const client = getClient();
 		if (!client || !client.on) return;
 		handlers = {
-			login: () => {
-				subscribe();
-				for (const id of players.keys()) fetchUserInfo(id);
-			},
+			login: subscribe,
 			open: subscribe,
 			custom: onCustom,
-			user: onUser,
 			close: onClose
 		};
 		for (const [event, handler] of Object.entries(handlers)) client.on(event, handler);
