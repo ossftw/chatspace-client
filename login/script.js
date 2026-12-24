@@ -1,8 +1,11 @@
 client.start();
+document.getElementById('acc-homeserver').value = client.homeserver;
 document.getElementById('acc-create').onclick = () => {
+	client.setHomeserver(document.getElementById('acc-homeserver').value);
 	client.send({m: "login", type: "create", name: document.getElementById('acc-user').value, pass: document.getElementById('acc-pass').value});
 }
 document.getElementById('acc-login').onclick = () => {
+        client.setHomeserver(document.getElementById('acc-homeserver').value);
         client.send({m: "login", type: "pass", name: document.getElementById('acc-user').value, pass: document.getElementById('acc-pass').value});
 }
 document.getElementById('acc-user').onkeyup = () => {
@@ -17,7 +20,7 @@ client.on('login', msg => {
 		return;
 	}
 	if (msg.type === "create") {
-		document.getElementById('output').textContent = "Sorry, either the username is unavailable, or the password or username is too long."
+		document.getElementById('output').textContent = "Unable to create account on this homeserver (registration may be closed)."
 	} else if (msg.type === "pass") {
 		document.getElementById('output').textContent = "Invalid Login."
 	}

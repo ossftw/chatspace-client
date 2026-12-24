@@ -15,7 +15,7 @@ Object.entries({
 });
 (() => {
 	var doc = document.createElement('a');
-	doc.href = 'javascript:client.ws.close()';
+	doc.href = 'javascript:client.stop()';
 	doc.textContent = 'Offline';
 	doc.id = "bar-status"
 	var liDoc = document.createElement('li');

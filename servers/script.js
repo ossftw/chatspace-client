@@ -108,7 +108,7 @@ chat.receive = (msg, above, current) => {
 			oldEl.className = "chatmessage";
 			oldEl.textContent = messageArr.join(' ');
 			messageHt.append(oldEl);
-			if (embeds < 4 && new URL(word).origin === "https://chat.8448.space" && localStorage.embeds) {
+			if (embeds < 4 && (new URL(word).origin === "https://chat.8448.space" || new URL(word).origin === location.origin || new URL(word).origin === client.homeserver) && localStorage.embeds) {
 				var extension = word.split('.')[word.split('.').length - 1];
 				if (['jpg', 'jpeg', 'png', 'heic', 'gif'].includes(extension)) {
 				//photo embed
@@ -463,7 +463,7 @@ document.getElementById('channel-del').hidden = true;
 document.getElementById('server-del').hidden = true;
 document.getElementById('invite-text').onclick = () => {
 	var El = document.getElementById('invite-text');
-	if (El.textContent.length !== 10) return;
+	if (!El.textContent.length || El.textContent === 'COPIED') return;
 	navigator.clipboard.writeText(location.origin + '/invite/#' + El.textContent);
 	El.textContent = 'COPIED'
 }
@@ -597,7 +597,7 @@ upload.input.onchange = async () => {
 	for (var filenum = 0; filenum < upload.input.files.length; filenum++) {
 	await upload.upload(filenum).then(a => {
 		if (!a) return;
-		chat.input.value += (chat.input.value.endsWith(' ') ? '' : ' ') + `https://chat.8448.space/files/${a} `;
+		chat.input.value += (chat.input.value.endsWith(' ') ? '' : ' ') + (a.startsWith('http') ? a : `https://chat.8448.space/files/${a}`) + ' ';
 		chat.input.focus();
 	})
 	}
