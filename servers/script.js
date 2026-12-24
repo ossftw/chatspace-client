@@ -57,7 +57,7 @@ chat.receive = (msg, above, current) => {
 		uidEl.className = "chatid";
 		uidEl.textContent = `[${msg.user.id}] `;
 		uidEl.onclick = () => {
-			chat.input.value += ` @${msg.user.id} `;
+			chat.input.value += " " + (msg.user.id.startsWith("@") ? msg.user.id : `@${msg.user.id}`) + " ";
 		};
 		messageHt.append(uidEl);
 	};
@@ -171,7 +171,7 @@ chat.receive = (msg, above, current) => {
 			messageHt.append(replyEl);
 			messageArr = [''];
 			replies++
-		} else if (word.startsWith('@') && word.length > 1 && mentions <= 5 && (word.slice(1) === localStorage.id || word.slice(1) === "here")) {
+		} else if (word.startsWith('@') && word.length > 1 && mentions <= 5 && (word === localStorage.id || word.slice(1) === client.localpart(localStorage.id) || word.slice(1) === "here")) {
 			messageArr.push('');
 			var oldEl = document.createElement('span');
 			oldEl.className = "chatmessage";
@@ -252,7 +252,7 @@ client.on('open', () => {
 	client.send({m: "login", type: "token", name: localStorage.name, token: localStorage.token, id: localStorage.id})
 })
 client.on('login', msg => {
-	if (!msg.login) return window.location.assign(`/login/#${encodeURIComponent(location.href.substr(location.origin.length))}`);
+	if (!msg.login) return;
 	client.send({m: "guild", type: "list"});
 	if (client.channel) client.send({m: "channel", type: "join", channel: client.channel, chat: true});
 })

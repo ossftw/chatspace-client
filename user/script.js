@@ -4,7 +4,7 @@ client.on('open', () => {
 });
 var invite = (location.hash.startsWith('#') ? location.hash.slice(1) :  location.hash);
 client.on('login', msg => {
-	if (!msg.login) return window.location.assign(`/login/#${encodeURIComponent(location.href.substr(location.origin.length))}`);
+	if (!msg.login) return;
 	client.send({m: "guild", type: "list"});
 	if (invite.length) client.send({m: "user", id: invite});
 })
@@ -73,7 +73,4 @@ client.send(arr);
 document.getElementById('user').onkeypress = (key) => {
 	if (key.key !== "Enter") return;
 	document.getElementById('user-send').click();
-}
-document.getElementById('user').onkeyup = () => {
-	document.getElementById('user').value = document.getElementById('user').value.toLowerCase().split(' ').join('_').split('').filter(a => "1234567890qwertyuiopasdfghjklzxcvbnm_.".split('').includes(a)).join('');
 }

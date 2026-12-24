@@ -33,7 +33,7 @@ client.once = (name, fun) => {
 client.emit = (name, data) => {
 	if (!client.events[name]) return;
 	client.events[name].slice().forEach((ev) => {
-		ev[0](data);
+		try { ev[0](data); } catch (error) { console.error("Matrix event handler error", name, error); }
 		if (ev[1]) {
 			var index = client.events[name].indexOf(ev);
 			if (index !== -1) client.events[name].splice(index, 1);
@@ -54,6 +54,7 @@ client.running = false;
 client.authenticated = false;
 client.syncSince = null;
 client.syncController = null;
+client.syncPromise = null;
 client.ready = Promise.resolve();
 client.filterId = null;
 client.rooms = new Map();
@@ -78,6 +79,42 @@ client.status = (txt) => {
 	if (!status) return;
 	client.current.status = txt;
 	status.textContent = txt + ` (${client.current.ping}ms)`;
+};
+client.errorText = (error) => typeof error === "string" ? error : (error && ((error.status ? error.status + " " : "") + (error.message || JSON.stringify(error.matrix || error)))) || String(error);
+client.showError = (label, error, save = true) => {
+	var detail = client.errorText(error);
+	var text = label + ": " + detail;
+	console.error(text, error);
+	if (save) {
+		try { sessionStorage.setItem("matrix-error", text); } catch (e) {}
+	}
+	var el = document.getElementById("matrix-debug");
+	if (!el) {
+		el = document.createElement("div");
+		el.id = "matrix-debug";
+		el.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;max-width:90vw;max-height:40vh;overflow:auto;padding:10px;background:#201010;color:#ffd0d0;border:1px solid #a44;font:12px monospace;white-space:pre-wrap;user-select:text;box-shadow:0 2px 10px #000";
+		var close = document.createElement("button");
+		close.type = "button";
+		close.textContent = "x";
+		close.style.cssText = "float:right;margin-left:12px;background:transparent;color:#ffd0d0;border:0;cursor:pointer";
+		close.onclick = () => { el.remove(); try { sessionStorage.removeItem("matrix-error"); } catch (e) {} };
+		var again = document.createElement("button");
+		again.type = "button";
+		again.textContent = "Log in again";
+		again.style.cssText = "display:block;margin-top:8px;background:#402020;color:#ffd0d0;border:1px solid #a44;cursor:pointer";
+		again.onclick = () => {
+			delete localStorage.token;
+			delete localStorage.id;
+			delete localStorage.name;
+			try { sessionStorage.removeItem("matrix-error"); } catch (e) {}
+			window.location.assign("/login/#" + encodeURIComponent(location.href.substr(location.origin.length)));
+		};
+		var body = document.createElement("div");
+		body.id = "matrix-debug-text";
+		el.append(close, body, again);
+		(document.body || document.documentElement).append(el);
+	}
+	el.querySelector("#matrix-debug-text").textContent = text;
 };
 client.connected = () => client.running && client.authenticated;
 client.api = async (path, opts = {}) => {
@@ -112,6 +149,13 @@ client.api = async (path, opts = {}) => {
 	}
 };
 client.localpart = (id) => String(id || "").replace(/^@/, "").split(":")[0];
+client.homeserverFromUserId = (id) => id && id.startsWith("@") && id.includes(":") ? "https://" + String(id).slice(1).split(":").slice(1).join(":") : null;
+client.toUserId = (id) => {
+	id = String(id || "").trim();
+	if (id.startsWith("@") && id.includes(":")) return id;
+	if (id.includes(":")) return "@" + id;
+	return "@" + id + ":" + client.serverName();
+};
 client.serverName = () => String(client.id || "").split(":").slice(1).join(":") || client.localpart(client.homeserver.replace(/^https?:\/\//, ""));
 client.mxcUrl = (mxc) => mxc && mxc.startsWith("mxc://") ? `${client.homeserver}/_matrix/media/v3/download/${mxc.slice(6)}` : mxc;
 client.eventIdToNum = (eventId) => {
@@ -312,41 +356,79 @@ client.processSync = async (data, firstSync) => {
 	client.emitGuildList(false);
 	if (client.guild) client.emitChannelList(client.guild, false);
 };
-client.startSync = () => new Promise((resolve) => {
-	var first = true;
-	var run = async () => {
-		while (client.running && client.authenticated) {
-			try {
-				var qs = `?timeout=${first ? 0 : 30000}`;
-				if (client.syncSince) qs += `&since=${encodeURIComponent(client.syncSince)}`;
-				if (client.filterId) qs += `&filter=${encodeURIComponent(client.filterId)}`;
-				var data = await client.api(`/_matrix/client/v3/sync${qs}`, {signal: client.syncController.signal});
-				client.syncSince = data.next_batch || client.syncSince;
-				await client.processSync(data, first);
-				if (first) {
-					first = false;
-					resolve();
+client.startSync = () => {
+	if (client.syncPromise) return client.syncPromise;
+	return client.syncPromise = new Promise((resolve) => {
+		var first = true;
+		var failures = 0;
+		var controller = new AbortController();
+		client.syncController = controller;
+		var run = async () => {
+			while (client.running && client.authenticated && !controller.signal.aborted) {
+				try {
+					var qs = `?timeout=${first ? 0 : 10000}`;
+					if (client.syncSince) qs += `&since=${encodeURIComponent(client.syncSince)}`;
+					if (client.filterId) qs += `&filter=${encodeURIComponent(client.filterId)}`;
+					var data = await client.api(`/_matrix/client/v3/sync${qs}`, {signal: controller.signal});
+					client.syncSince = data.next_batch || client.syncSince;
+					failures = 0;
+					await client.processSync(data, first);
+					if (first) {
+						first = false;
+						resolve();
+					}
+				} catch (error) {
+					if (!client.running || controller.signal.aborted) {
+						resolve();
+						break;
+					}
+					if (error.status === 401 || error.status === 403) {
+						console.error("Matrix sync unauthorized", error);
+						try {
+							await client.api("/_matrix/client/v3/account/whoami", {signal: controller.signal});
+							failures++;
+							await new Promise(r => setTimeout(r, Math.min(500 * failures, 4000)));
+							continue;
+						} catch (whoamiError) {
+							if (controller.signal.aborted) { resolve(); break; }
+							if (whoamiError.status !== 401 && whoamiError.status !== 403) {
+								failures++;
+								await new Promise(r => setTimeout(r, Math.min(500 * failures, 4000)));
+								continue;
+							}
+						}
+						client.token = null;
+						client.id = null;
+						client.name = null;
+						client.authenticated = false;
+						delete localStorage.token;
+						delete localStorage.id;
+						delete localStorage.name;
+						client.loginFailed("token", error);
+						resolve();
+						break;
+					}
+					failures++;
+					if (error instanceof TypeError) console.warn("Matrix sync connection dropped, retrying", error.message);
+					else console.error("Matrix sync error", error);
+					if (first && failures >= 3) {
+						first = false;
+						resolve();
+					}
+					await new Promise(r => setTimeout(r, Math.min(500 * failures, 4000)));
 				}
-			} catch (error) {
-				if (!client.running || (client.syncController && client.syncController.signal.aborted)) {
-					resolve();
-					break;
-				}
-				console.error("Matrix sync error", error);
-				if (first) {
-					first = false;
-					resolve();
-				}
-				await new Promise(r => setTimeout(r, 2000));
 			}
-		}
-	};
-	run();
-});
+		};
+		run();
+	});
+};
 client.finishLogin = async (data, type) => {
 	client.token = data.access_token;
 	client.id = data.user_id;
 	client.name = client.localpart(data.user_id);
+	var debugEl = document.getElementById("matrix-debug");
+	if (debugEl) debugEl.remove();
+	try { sessionStorage.removeItem("matrix-error"); } catch (e) {}
 	localStorage.token = client.token;
 	localStorage.id = client.id;
 	localStorage.name = client.name;
@@ -354,61 +436,129 @@ client.finishLogin = async (data, type) => {
 	await client.loadAccountData();
 	await client.createFilter();
 	client.authenticated = true;
-	client.ready = client.startSync();
+	console.log("Matrix login OK", client.id, client.homeserver);
 	client.emit("login", {m: "login", login: true, token: client.token, name: client.name, id: client.id, type: type});
+	client.ready = client.startSync();
 };
-client.loginFailed = (type) => client.emit("login", {m: "login", login: false, type: type});
+client.loginFailed = (type, error) => {
+	var detail = client.errorText(error || type);
+	console.error("Matrix login failed", type, detail, location.pathname, new Error().stack);
+	client.authenticated = false;
+	client.showError("Matrix login failed (" + type + ")", detail);
+	if (type === "token") return;
+	client.emit("login", {m: "login", login: false, type: type, error: detail});
+};
 client.handleLogin = async (msg) => {
 	var type = msg.type;
 	if (type === "token") {
-		if (!msg.token) return client.loginFailed("token");
+		console.log("Matrix token login", msg.id, msg.token ? "token present" : "no token");
+		if (!msg.token) return client.loginFailed("token", "no token in localStorage");
+		var tokenHs = client.homeserverFromUserId(msg.id);
+		if (tokenHs) client.setHomeserver(tokenHs);
 		client.token = msg.token;
 		client.id = msg.id || null;
 		client.name = msg.name || null;
+		var whoami;
 		try {
-			var whoami = await client.api("/_matrix/client/v3/account/whoami");
-			await client.finishLogin({access_token: client.token, user_id: whoami.user_id}, "token");
+			whoami = await client.api("/_matrix/client/v3/account/whoami");
 		} catch (error) {
-			client.token = null;
-			client.id = null;
-			client.name = null;
-			client.authenticated = false;
-			delete localStorage.token;
-			delete localStorage.id;
-			delete localStorage.name;
-			client.loginFailed("token");
+			if (error.status === 401 || error.status === 403) {
+				client.token = null;
+				client.id = null;
+				client.name = null;
+				client.authenticated = false;
+				delete localStorage.token;
+				delete localStorage.id;
+				delete localStorage.name;
+				client.loginFailed("token", error);
+			} else if (client.running) {
+				setTimeout(() => client.send({m: "login", type: "token", name: client.name, token: client.token, id: client.id}), 2000);
+			}
+			return;
 		}
+		await client.finishLogin({access_token: client.token, user_id: whoami.user_id}, "token");
+		return;
+	}
+	if (type === "sso-token" || type === "sso-fragment") {
+		var ssoHs = client.homeserverFromUserId(msg.user_id);
+		if (ssoHs) client.setHomeserver(ssoHs);
+		else if (msg.homeserver) client.setHomeserver(msg.homeserver);
+		var ssoData;
+		try {
+			if (type === "sso-token") {
+				ssoData = await client.api("/_matrix/client/v3/login", {
+					method: "POST",
+					token: null,
+					body: {type: "m.login.token", token: msg.token, initial_device_display_name: "Chat Space Web"}
+				});
+			} else {
+				var ssoWhoami = await client.api("/_matrix/client/v3/account/whoami", {token: msg.token});
+				ssoData = {access_token: msg.token, user_id: ssoWhoami.user_id};
+			}
+		} catch (error) {
+			client.loginFailed("sso", error);
+			return;
+		}
+		await client.finishLogin(ssoData, "sso");
 		return;
 	}
 	if (type === "pass") {
+		var userName = String(msg.name || "").trim();
+		var passHs = client.homeserverFromUserId(userName);
+		if (passHs) client.setHomeserver(passHs);
+		var data = null;
+		var passError = null;
 		try {
-			var data = await client.api("/_matrix/client/v3/login", {
+			data = await client.api("/_matrix/client/v3/login", {
 				method: "POST",
 				token: null,
 				body: {
 					type: "m.login.password",
-					identifier: {type: "m.id.user", user: msg.name},
+					identifier: {type: "m.id.user", user: userName},
 					password: msg.pass,
 					initial_device_display_name: "Chat Space Web"
 				}
 			});
-			await client.finishLogin(data, "pass");
 		} catch (error) {
-			client.loginFailed("pass");
+			passError = error;
+			var localpart = client.localpart(userName);
+			if ((error.status === 401 || error.status === 403) && localpart !== userName) {
+				try {
+					data = await client.api("/_matrix/client/v3/login", {
+						method: "POST",
+						token: null,
+						body: {
+							type: "m.login.password",
+							identifier: {type: "m.id.user", user: localpart},
+							password: msg.pass,
+							initial_device_display_name: "Chat Space Web"
+						}
+					});
+				} catch (retryError) {
+					passError = retryError;
+				}
+			}
 		}
+		if (!data) return client.loginFailed("pass", passError);
+		await client.finishLogin(data, "pass");
 		return;
 	}
 	if (type === "create") {
+		var createName = String(msg.name || "").trim();
+		var regHs = client.homeserverFromUserId(createName);
+		if (regHs) client.setHomeserver(regHs);
+		var regData;
 		try {
-			var data = await client.api("/_matrix/client/v3/register?kind=user", {
+			regData = await client.api("/_matrix/client/v3/register?kind=user", {
 				method: "POST",
 				token: null,
-				body: {username: msg.name, password: msg.pass, initial_device_display_name: "Chat Space Web"}
+				body: {username: client.localpart(createName), password: msg.pass, initial_device_display_name: "Chat Space Web"}
 			});
-			await client.finishLogin(data, "create");
 		} catch (error) {
-			client.loginFailed("create");
+			client.loginFailed("create", error);
+			return;
 		}
+		await client.finishLogin(regData, "create");
 		return;
 	}
 	if (type === "setname") {
@@ -763,7 +913,7 @@ client.handleUser = async (msg) => {
 	await client.ready;
 	var id = msg.id || msg.username || msg.nickname;
 	if (!id) return client.emit("user", {m: "user", invalid: true});
-	var userId = id.startsWith("@") ? id : "@" + id + ":" + client.serverName();
+	var userId = client.toUserId(id);
 	var u = await client.userObj(userId);
 	var joined = [...client.rooms.values()].filter(r => r.members.has(userId));
 	return client.emit("user", {
@@ -801,7 +951,7 @@ client.handleFile = async (msg) => {
 client.handleAdmin = async (msg) => {
 	var userId = msg.id || msg.username || msg.user;
 	if (!userId) return;
-	var full = userId.startsWith("@") ? userId : "@" + userId + ":" + client.serverName();
+	var full = client.toUserId(userId);
 	try {
 		if (msg.type === "ban" || msg.type === "bot") {
 			var room = client.guild;
@@ -851,6 +1001,7 @@ client.stop = () => {
 	client.reconnect = false;
 	client.authenticated = false;
 	if (client.syncController) client.syncController.abort();
+	client.syncPromise = null;
 	if (client.customTimer) clearTimeout(client.customTimer);
 	client.customTimer = null;
 	client.pendingCustom = [];
@@ -897,3 +1048,7 @@ client.updatePing = async () => {
 	} catch (error) {}
 };
 setInterval(() => client.updatePing(), 5000)
+try {
+	var savedError = sessionStorage.getItem("matrix-error");
+	if (savedError) client.showError("Matrix error", savedError, false);
+} catch (error) {}

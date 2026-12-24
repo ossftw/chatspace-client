@@ -4,7 +4,7 @@ client.on('open', () => {
 });
 var invite = (location.hash.startsWith('#') ? location.hash.slice(1) :  location.hash);
 client.on('login', msg => {
-	if (!msg.login) return window.location.assign(`/login/#${encodeURIComponent(location.href.substr(location.origin.length))}`);
+	if (!msg.login) return;
 	client.send({m: "guild", type: "list"});
 	client.send({m: "guild", type: "getinv", invite: invite});
 })
