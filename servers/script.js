@@ -424,6 +424,16 @@ document.getElementById('invite-join').onclick = () => {
 }
 document.getElementById('server-list').onchange = () => document.getElementById('server-select').click();
 document.getElementById('channel-list').onchange = () => document.getElementById('channel-select').click();
+ebsprite.start();
+var spriteSelect = document.getElementById('sprite-select');
+ebsprite.spriteData.forEach((entry, i) => {
+	var opt = document.createElement('option');
+	opt.value = i;
+	opt.textContent = entry.name;
+	spriteSelect.append(opt);
+});
+spriteSelect.value = Number(localStorage.ebsprite) || 0;
+spriteSelect.onchange = () => ebsprite.setSprite(Number(spriteSelect.value));
 document.getElementById('chat-toggle').onclick = function() {
 	chat.box.hidden = !chat.box.hidden;
 	this.textContent = chat.box.hidden ? 'Show Chat' : 'Hide Chat';
@@ -437,6 +447,11 @@ document.getElementById('cursors-toggle').onclick = function() {
 	var el = document.getElementById('cursors');
 	el.hidden = !el.hidden;
 	this.textContent = el.hidden ? 'Show Cursors' : 'Hide Cursors';
+}
+document.getElementById('sprites-toggle').onclick = function() {
+	var el = ebsprite.canvas;
+	el.style.display = el.style.display === 'none' ? '' : 'none';
+	this.textContent = el.style.display === 'none' ? 'Show Sprites' : 'Hide Sprites';
 }
 setInterval(() => {
 	//client.send({m: "guild", type: "list"})
