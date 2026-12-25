@@ -1,11 +1,19 @@
 const output = document.getElementById('output');
 client.start();
 
+const safeReturnTarget = (value) => {
+	var target = typeof value === "string" ? value.trim() : "";
+	if (!target) return "/servers/";
+	if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target) || target.startsWith("//")) return "/servers/";
+	if (!target.startsWith("/")) target = "/" + target;
+	if (target === "/login" || target.startsWith("/login/") || target === "/login/index.html") return "/servers/";
+	return target;
+};
 const returnTarget = () => {
 	var saved = null;
 	try { saved = sessionStorage.getItem("matrix-sso-return"); sessionStorage.removeItem("matrix-sso-return"); sessionStorage.removeItem("matrix-sso-pending"); } catch (e) {}
-	if (saved) return saved;
-	return (location.hash && location.hash.length) ? decodeURIComponent(location.hash.startsWith('#') ? location.hash.slice(1) : location.hash) : '/';
+	if (saved) return safeReturnTarget(saved);
+	return safeReturnTarget((location.hash && location.hash.length > 1 && !location.hash.includes("access_token") && !location.hash.includes("loginToken")) ? decodeURIComponent(location.hash.slice(1)) : '/');
 };
 
 document.getElementById('acc-create').onclick = () => {
@@ -51,13 +59,11 @@ client.on('login', msg => {
 	if (msg.type === "create") {
 		output.textContent = "Unable to create account: " + (msg.error || "registration may be closed");
 	} else if (msg.type === "pass") {
-		if (msg.error && msg.error.includes("403")) {
-			output.textContent = "Password login rejected — starting Single Sign-On...";
-			return startSSO();
-		}
-		output.textContent = "Login failed: " + (msg.error || "Invalid Login.");
+		output.textContent = "Login failed: " + (msg.error || "Invalid login.");
 	} else if (msg.type === "sso") {
 		output.textContent = "Single Sign-On failed: " + (msg.error || "try again");
+	} else if (msg.type === "token") {
+		output.textContent = "Session login failed: " + (msg.error || "please log in again");
 	}
 });
 
@@ -67,7 +73,7 @@ var tokenMatch = location.href.match(/[?&#]loginToken=([^&#]+)/);
 var loginToken = params.get("loginToken") || hashParams.get("loginToken") || (tokenMatch ? decodeURIComponent(tokenMatch[1]) : null);
 var fragmentToken = hashParams.get("access_token");
 var ssoCallback = params.get("sso") || (() => { try { return sessionStorage.getItem("matrix-sso-pending"); } catch (e) { return null; } })();
-console.log("Matrix SSO callback", location.href, loginToken ? "loginToken present" : "no loginToken", fragmentToken ? "access_token present" : "no access_token");
+if (loginToken || fragmentToken || ssoCallback) console.log("Matrix SSO callback", location.href, loginToken ? "loginToken present" : "no loginToken", fragmentToken ? "access_token present" : "no access_token");
 if (loginToken || fragmentToken) {
 	history.replaceState(null, "", location.pathname);
 	output.textContent = "Completing Single Sign-On...";

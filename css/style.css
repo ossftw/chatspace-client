@@ -19,9 +19,8 @@ body {
 *::before,
 *::after {
   font-family: "TerminusTTF" !important;
-  -webkit-font-smoothing: none !important;
-  -moz-osx-font-smoothing: grayscale !important;
-  text-rendering: optimizeSpeed !important;
+	-webkit-font-smoothing: none !important;
+	text-rendering: optimizeSpeed !important;
   box-sizing: border-box;
   cursor: url("/assets/img/cursor.png") 0 0, auto !important;
 }
@@ -319,7 +318,7 @@ ul.bar .active {
 
 /* Chat messages */
 .chatmsg {
-  padding: none;
+  padding: 0;
   line-height: 1.5;
 }
 

@@ -453,11 +453,6 @@ document.getElementById('sprites-toggle').onclick = function() {
 	el.style.display = el.style.display === 'none' ? '' : 'none';
 	this.textContent = el.style.display === 'none' ? 'Show Sprites' : 'Hide Sprites';
 }
-setInterval(() => {
-	//client.send({m: "guild", type: "list"})
-	client.getList('guild')
-	if (client.guild) client.getList('channel');
-}, 15000);
 document.getElementById('channel-new').hidden = true;
 document.getElementById('channel-del').hidden = true;
 document.getElementById('server-del').hidden = true;

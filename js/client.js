@@ -66,6 +66,7 @@ client.seenEvents = new Set();
 client.aliases = {};
 client.customEvents = new Set(["cursor", "drawboard", "ebsprite"]);
 client.pendingCustom = [];
+client.sentRecently = new Set();
 client.customTimer = null;
 client.profileData = {};
 client.notifData = null;
@@ -171,12 +172,11 @@ client.userObj = async (userId) => {
 	var u = client.profiles.get(userId);
 	if (!u) {
 		var nickname = client.localpart(userId);
-		try {
-			var profile = await client.api(`/_matrix/client/v3/profile/${encodeURIComponent(userId)}`);
-			if (profile.displayname) nickname = profile.displayname;
-		} catch (error) {}
 		u = {username: client.localpart(userId), nickname: nickname, color: client.colorFor(userId), color2: null};
 		client.profiles.set(userId, u);
+		client.api(`/_matrix/client/v3/profile/${encodeURIComponent(userId)}`).then(profile => {
+			if (profile && profile.displayname) u.nickname = profile.displayname;
+		}).catch(() => {});
 	}
 	var out = {id: userId, username: u.username, nickname: u.nickname, color: u.color, color2: u.color2};
 	if (userId === client.id) {
@@ -298,8 +298,8 @@ client.trackEvent = (ev) => {
 	}
 	return true;
 };
-client.fetchMessages = async (roomId, from, limit = 50) => {
-	var params = `?dir=b&limit=${limit}` + (from ? `&from=${encodeURIComponent(from)}` : "");
+	client.fetchMessages = async (roomId, from, limit = 100) => {
+		var params = `?dir=b&limit=${limit}` + (from ? `&from=${encodeURIComponent(from)}` : "");
 	var res = await client.api(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages${params}`);
 	var events = (res.chunk || []).slice().reverse();
 	return {events: events, end: res.end || null};
@@ -318,6 +318,7 @@ client.dispatchTimelineEvent = async (ev, firstSync) => {
 	if (ev.type === "m.room.message") {
 		if (!client.trackEvent(ev)) return;
 		if (firstSync) return;
+		if (ev.sender === client.id && ev.content && client.sentRecently.has(ev.content.body)) return;
 		var message = await client.toChatMessage(ev);
 		if (roomId === client.channel) {
 			client.emit("chat", Object.assign({m: "chat", channel: roomId}, message));
@@ -366,7 +367,7 @@ client.startSync = () => {
 		var run = async () => {
 			while (client.running && client.authenticated && !controller.signal.aborted) {
 				try {
-					var qs = `?timeout=${first ? 0 : 10000}`;
+					var qs = `?timeout=${first ? 0 : 3000}`;
 					if (client.syncSince) qs += `&since=${encodeURIComponent(client.syncSince)}`;
 					if (client.filterId) qs += `&filter=${encodeURIComponent(client.filterId)}`;
 					var data = await client.api(`/_matrix/client/v3/sync${qs}`, {signal: controller.signal});
@@ -375,10 +376,12 @@ client.startSync = () => {
 					await client.processSync(data, first);
 					if (first) {
 						first = false;
+						if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
 						resolve();
 					}
 				} catch (error) {
 					if (!client.running || controller.signal.aborted) {
+						if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
 						resolve();
 						break;
 					}
@@ -387,12 +390,22 @@ client.startSync = () => {
 						try {
 							await client.api("/_matrix/client/v3/account/whoami", {signal: controller.signal});
 							failures++;
+							if (first && failures >= 3) {
+								first = false;
+								if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
+								resolve();
+							}
 							await new Promise(r => setTimeout(r, Math.min(500 * failures, 4000)));
 							continue;
 						} catch (whoamiError) {
-							if (controller.signal.aborted) { resolve(); break; }
+							if (controller.signal.aborted) { if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; } resolve(); break; }
 							if (whoamiError.status !== 401 && whoamiError.status !== 403) {
 								failures++;
+								if (first && failures >= 3) {
+									first = false;
+									if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
+									resolve();
+								}
 								await new Promise(r => setTimeout(r, Math.min(500 * failures, 4000)));
 								continue;
 							}
@@ -405,6 +418,7 @@ client.startSync = () => {
 						delete localStorage.id;
 						delete localStorage.name;
 						client.loginFailed("token", error);
+						if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
 						resolve();
 						break;
 					}
@@ -413,6 +427,7 @@ client.startSync = () => {
 					else console.error("Matrix sync error", error);
 					if (first && failures >= 3) {
 						first = false;
+						if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
 						resolve();
 					}
 					await new Promise(r => setTimeout(r, Math.min(500 * failures, 4000)));
@@ -433,19 +448,17 @@ client.finishLogin = async (data, type) => {
 	localStorage.id = client.id;
 	localStorage.name = client.name;
 	client.profiles.delete(client.id);
-	await client.loadAccountData();
-	await client.createFilter();
 	client.authenticated = true;
-	console.log("Matrix login OK", client.id, client.homeserver);
 	client.emit("login", {m: "login", login: true, token: client.token, name: client.name, id: client.id, type: type});
-	client.ready = client.startSync();
+	client.startSync();
+	client.loadAccountData().catch(() => {});
+	client.createFilter().catch(() => {});
 };
 client.loginFailed = (type, error) => {
 	var detail = client.errorText(error || type);
 	console.error("Matrix login failed", type, detail, location.pathname, new Error().stack);
 	client.authenticated = false;
-	client.showError("Matrix login failed (" + type + ")", detail);
-	if (type === "token") return;
+	if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
 	client.emit("login", {m: "login", login: false, type: type, error: detail});
 };
 client.handleLogin = async (msg) => {
@@ -471,11 +484,12 @@ client.handleLogin = async (msg) => {
 				delete localStorage.id;
 				delete localStorage.name;
 				client.loginFailed("token", error);
-			} else if (client.running) {
-				setTimeout(() => client.send({m: "login", type: "token", name: client.name, token: client.token, id: client.id}), 2000);
+				return;
 			}
-			return;
+			console.warn("Matrix whoami failed, using saved token", error);
+			whoami = {user_id: client.id || msg.id || localStorage.id || null};
 		}
+		if (!whoami || !whoami.user_id) return client.loginFailed("token", "missing user id");
 		await client.finishLogin({access_token: client.token, user_id: whoami.user_id}, "token");
 		return;
 	}
@@ -822,18 +836,27 @@ client.handleChannel = async (msg) => {
 		if (!client.customTimer) client.customTimer = setTimeout(client.flushCustom, 60);
 		return;
 	}
-	await client.ready;
-	var roomId = msg.channel || client.channel;
-	if (!roomId) return;
 	if (msg.type === "send") {
+		var roomId = msg.channel || client.channel;
+		if (!roomId) return;
 		var body = String(msg.message || "");
 		client.txn++;
-		await client.api(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${Date.now()}-${client.txn}`, {
+		var eventId = Date.now() + "-" + client.txn;
+		var user = client.profiles.get(client.id) || {id: client.id, username: client.localpart(client.id), nickname: client.name || client.localpart(client.id), color: client.colorFor(client.id), color2: null};
+		client.emit("chat", Object.assign({m: "chat", channel: roomId}, {
+			id: client.eventIdToNum(eventId), time: Date.now(), user: user, message: body, event_id: eventId, local: true
+		}));
+		client.sentRecently.add(body);
+		setTimeout(() => client.sentRecently.delete(body), 5000);
+		await client.ready;
+		await client.api(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(eventId)}`, {
 			method: "PUT",
 			body: {msgtype: "m.text", body: body}
 		});
 		return;
 	}
+	await client.ready;
+	var roomId = msg.channel || client.channel;
 	if (msg.type === "join") {
 		if (!client.rooms.has(roomId)) {
 			await client.api(`/_matrix/client/v3/join/${encodeURIComponent(roomId)}`, {method: "POST", body: {via: [client.serverName()]}}).catch(() => {});
@@ -846,19 +869,16 @@ client.handleChannel = async (msg) => {
 				power: st.info.power
 			});
 		}
-		var from = client.roomPrevBatch[roomId] || null;
-		var older = from ? await client.fetchMessages(roomId, from).catch(() => ({events: [], end: null})) : {events: [], end: null};
-		client.messageTokens[roomId] = older.end;
-		var events = [];
-		var seen = new Set();
-		older.events.concat(client.roomHistory[roomId] || []).forEach(ev => {
-			if (!seen.has(ev.event_id)) {
-				seen.add(ev.event_id);
-				events.push(ev);
-			}
-		});
-		events.sort((a, b) => (a.origin_server_ts || 0) - (b.origin_server_ts || 0));
-		var chat = await Promise.all(events.filter(ev => ev.type === "m.room.message").map(ev => client.toChatMessage(ev)));
+		var history = (client.roomHistory[roomId] || []).slice();
+		if (history.length) {
+			history.sort((a, b) => (a.origin_server_ts || 0) - (b.origin_server_ts || 0));
+			client.messageTokens[roomId] = client.roomPrevBatch[roomId] || null;
+		} else {
+			var older = await client.fetchMessages(roomId, null).catch(() => ({events: [], end: null}));
+			client.messageTokens[roomId] = older.end;
+			var history = older.events;
+		}
+		var chat = await Promise.all(history.filter(ev => ev.type === "m.room.message").map(ev => client.toChatMessage(ev)));
 		return client.emit("chats", {m: "chats", id: roomId, chat: chat, chats: false});
 	}
 	if (msg.type === "leave") {
@@ -972,6 +992,7 @@ client.handleAdmin = async (msg) => {
 client.handle = async (msg) => {
 	if (!msg || typeof msg !== "object") return;
 	if (msg.m === "ping") {
+		if (!client.authenticated || !client.token) return;
 		try {
 			await client.api("/_matrix/client/v3/account/whoami");
 			client.emit("ping", {m: "ping", e: msg.e});
@@ -991,9 +1012,14 @@ client.start = () => {
 	client.running = true;
 	client.reconnect = true;
 	client.syncSince = null;
+	client.syncPromise = null;
+	client._readyResolve = null;
 	client.ready = Promise.resolve();
 	client.syncController = new AbortController();
-	if (client.token && client.id) client.authenticated = true;
+	if (client.token && client.id) {
+		client.authenticated = true;
+		client.startSync();
+	}
 	setTimeout(() => client.emit("open", {m: "open"}), 0);
 };
 client.stop = () => {
@@ -1026,6 +1052,7 @@ client.on('chats', () => client.status('In channel'));
 client.on('close', () => client.status('Offline'));
 client.ping = () => {
 	return new Promise(r => {
+		if (!client.authenticated || !client.token) return r("...");
 		var pingSent = Date.now();
 		var pingFunc = t => {
 			if (t.e !== pingSent) return;
