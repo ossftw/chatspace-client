@@ -298,8 +298,8 @@ client.trackEvent = (ev) => {
 	}
 	return true;
 };
-client.fetchMessages = async (roomId, from, limit = 50) => {
-	var params = `?dir=b&limit=${limit}` + (from ? `&from=${encodeURIComponent(from)}` : "");
+	client.fetchMessages = async (roomId, from, limit = 100) => {
+		var params = `?dir=b&limit=${limit}` + (from ? `&from=${encodeURIComponent(from)}` : "");
 	var res = await client.api(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages${params}`);
 	var events = (res.chunk || []).slice().reverse();
 	return {events: events, end: res.end || null};
@@ -440,14 +440,13 @@ client.finishLogin = async (data, type) => {
 	client.emit("login", {m: "login", login: true, token: client.token, name: client.name, id: client.id, type: type});
 	client.ready = client.startSync();
 };
-client.loginFailed = (type, error) => {
-	var detail = client.errorText(error || type);
-	console.error("Matrix login failed", type, detail, location.pathname, new Error().stack);
-	client.authenticated = false;
-	client.showError("Matrix login failed (" + type + ")", detail);
-	if (type === "token") return;
-	client.emit("login", {m: "login", login: false, type: type, error: detail});
-};
+	client.loginFailed = (type, error) => {
+		var detail = client.errorText(error || type);
+		console.error("Matrix login failed", type, detail, location.pathname, new Error().stack);
+		client.authenticated = false;
+		if (type === "token") return;
+		client.emit("login", {m: "login", login: false, type: type, error: detail});
+	};
 client.handleLogin = async (msg) => {
 	var type = msg.type;
 	if (type === "token") {
@@ -828,10 +827,16 @@ client.handleChannel = async (msg) => {
 	if (msg.type === "send") {
 		var body = String(msg.message || "");
 		client.txn++;
-		await client.api(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${Date.now()}-${client.txn}`, {
+		var eventId = Date.now() + "-" + client.txn;
+		await client.api(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(eventId)}`, {
 			method: "PUT",
 			body: {msgtype: "m.text", body: body}
 		});
+		client.seenEvents.add(eventId);
+		var user = await client.userObj(client.id);
+		client.emit("chat", Object.assign({m: "chat", channel: roomId}, {
+			id: client.eventIdToNum(eventId), time: Date.now(), user: user, message: body, event_id: eventId
+		}));
 		return;
 	}
 	if (msg.type === "join") {
