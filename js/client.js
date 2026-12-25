@@ -458,7 +458,6 @@ client.loginFailed = (type, error) => {
 	var detail = client.errorText(error || type);
 	console.error("Matrix login failed", type, detail, location.pathname, new Error().stack);
 	client.authenticated = false;
-	if (client._readyResolve) { client._readyResolve(); client._readyResolve = null; }
 	client.emit("login", {m: "login", login: false, type: type, error: detail});
 };
 client.handleLogin = async (msg) => {
@@ -848,11 +847,12 @@ client.handleChannel = async (msg) => {
 		}));
 		client.sentRecently.add(body);
 		setTimeout(() => client.sentRecently.delete(body), 5000);
+		client.seenEvents.add(eventId);
 		await client.ready;
 		await client.api(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(eventId)}`, {
 			method: "PUT",
 			body: {msgtype: "m.text", body: body}
-		});
+		}).catch(() => {});
 		return;
 	}
 	await client.ready;
