@@ -1,7 +1,7 @@
 body {
   margin: 0;
   background-color: #000000;
-  background-image: url("../static/img/stardust.png");
+  background-image: url("../assets/img/stardust.png");
   color: white;
   line-height: 1.6;
 }
@@ -235,7 +235,7 @@ ul.bar {
   padding: 12px;
   width: 128px;
   min-width: 128px;
-  background: #000;
+  background: none;
   border-right: 1px solid #333;
   position: fixed;
   top: 0;
@@ -319,7 +319,7 @@ ul.bar .active {
 
 /* Chat messages */
 .chatmsg {
-  padding: 0.15em 0.3em;
+  padding: none;
   line-height: 1.5;
 }
 
